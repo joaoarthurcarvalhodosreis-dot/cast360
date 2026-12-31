@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 // "depois"); sem internet/GitHub fora, o app abre normal com aviso
 // discreto (espelhamento e rede local, nao pode brickar).
 public final class Atualizacao {
-    public static final String VERSAO = "1.1.0";
+    public static final String VERSAO = "1.1.1";
     public static final String API =
             "https://api.github.com/repos/"
                     + "joaoarthurcarvalhodosreis-dot/cast360"

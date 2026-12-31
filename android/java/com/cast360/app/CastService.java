@@ -75,7 +75,7 @@ public class CastService extends Service {
     private static final int MAX_W = 960, MAX_H = 540;
     private static final int QUALIDADE_JPEG = 70;
     private static final long INTERVALO_MIN_US = 1000000L / 30; // ~30fps
-    private static final int PEDACO_JPEG = 16384;
+    private static final int PEDACO_JPEG = 65536; // v1.1.1: menos pacotes
     private static final int PACOTE_AUDIO = 4096; // ~21ms de PCM 48k estereo
     private static final int ADIANTO_VIDEO_MS = 40;
     private static final int ADIANTO_AUDIO_MS = 250; // enche o buffer do Xbox
@@ -349,6 +349,7 @@ public class CastService extends Service {
                 long seq = ++s.videoSeq;
                 int total = jpg.length;
                 for (int off = 0; off < total && !s.cancelada; ) {
+                    if (off > 0 && s.videoPendente.get() != null) break; // quadro velho: pula pro novo
                     int n = Math.min(PEDACO_JPEG, total - off);
                     byte[] payload = new byte[12 + n];
                     be32(payload, 0, seq);
@@ -631,7 +632,7 @@ public class CastService extends Service {
             Socket sock = new Socket();
             sock.connect(new InetSocketAddress(s.ip, s.port), 4000);
             sock.setTcpNoDelay(true);
-            sock.setSendBufferSize(65536);
+            sock.setSendBufferSize(262144); // v1.1.1
             s.socket = sock;
             if (s.cancelada) return;
             new Thread(() -> emissor(s, sock), "cast360-envio").start();
@@ -1145,12 +1146,13 @@ public class CastService extends Service {
                 img = r.acquireLatestImage();
                 if (img == null) return;
                 if (s.cancelada) return;
+                if (s.videoPendente.get() != null) return; // rede atrasada: nao gasta CPU
                 converter(img);
                 jpg.reset();
                 YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21,
                         dstW, dstH, null);
-                yuv.compressToJpeg(new Rect(0, 0, dstW, dstH),
-                        QUALIDADE_JPEG, jpg);
+                int q = QUALIDADE_JPEG;
+                yuv.compressToJpeg(new Rect(0, 0, dstW, dstH), q, jpg);
                 if (s.videoPendente.getAndSet(jpg.toByteArray()) != null
                         && s.atual())
                     descartados++;

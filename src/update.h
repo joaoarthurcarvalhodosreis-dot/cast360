@@ -15,7 +15,7 @@
 #define UPD_REPO_API \
     "https://api.github.com/repos/joaoarthurcarvalhodosreis-dot/" \
     "cast360/releases/latest"
-#define UPD_CURRENT "1.1.0"
+#define UPD_CURRENT "1.1.1"
 
 struct UpdVersion { int major, minor, patch; };
 

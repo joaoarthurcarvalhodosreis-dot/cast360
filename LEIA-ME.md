@@ -1,4 +1,4 @@
-# Cast360 v1.1.0 — vídeo com player + atualização pelo GitHub
+# Cast360 v1.1.1 — vídeo com player + atualização pelo GitHub
 
 Novidades desta versão:
 
@@ -74,3 +74,10 @@ App novo com XEX velho e app velho com XEX novo também funcionam
 (o pacote novo de fonte é ignorado pelo XEX antigo).
 
 ---
+
+## v1.1.1
+- Capa Espelho360 na pasta art/ (Aurora GC/BK/GL43415331 + PNGs).
+- Icone do app criado da capa (android/res/mipmap-*/ic_launcher.png).
+- Video mais fluido: pacotes JPEG de 64 KB, buffer de envio 256 KB,
+  quadro velho abandonado no meio do envio quando chega um novo e
+  conversao pulada quando a rede esta atrasada.

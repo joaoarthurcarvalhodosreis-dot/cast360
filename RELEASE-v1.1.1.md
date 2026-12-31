@@ -1,0 +1,1 @@
+v1.1.1 — vídeo mais fluido (pacotes maiores, quadro velho abandonado quando chega um novo), capa nova no Xbox e ícone novo no app. Instale os dois juntos: APK por cima do atual e pasta Cast360 substituindo a antiga.
