@@ -1,0 +1,1 @@
+v1.1.2 — filme mais fluido: Xbox escala a imagem com dois nucleos, celular manda quadro 832x468 a 25 fps com qualidade adaptativa pelo decode do Xbox e nao deixa o audio segurar o video. Instale os dois juntos: APK por cima do atual e pasta Cast360 substituindo a antiga.

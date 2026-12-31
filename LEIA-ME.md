@@ -1,4 +1,4 @@
-# Cast360 v1.1.1 — vídeo com player + atualização pelo GitHub
+# Cast360 v1.1.2 — vídeo mais fluido + atualização pelo GitHub
 
 Novidades desta versão:
 
@@ -81,3 +81,14 @@ App novo com XEX velho e app velho com XEX novo também funcionam
 - Video mais fluido: pacotes JPEG de 64 KB, buffer de envio 256 KB,
   quadro velho abandonado no meio do envio quando chega um novo e
   conversao pulada quando a rede esta atrasada.
+
+## v1.1.2
+- Fluidez do filme: no teste da v1.1.1 o Xbox gastava decode 35 ms +
+  escala 29 ms por quadro e pulou 99 de 421 quadros.
+- Xbox: escala dividida entre dois nucleos (metade das linhas em
+  thread propria), buffer de audio menor e present_ms novo no ACK.
+- Celular: quadro 832x468 (era 960x540), teto de 25 fps (filme),
+  qualidade JPEG adaptativa pelo decode_ms do Xbox, quadro sai
+  antes de esperar o audio e adianto de audio menor.
+- Instale os dois juntos: APK por cima do atual e pasta Cast360
+  substituindo a antiga. Rollback: v1.1.1.

@@ -12,12 +12,12 @@ rm -rf "$B"; mkdir -p "$B/classes" "$B/dex"
 "$BT/aapt2" compile --dir "$ROOT/android/res" -o "$B/res.zip"
 "$BT/aapt2" link -o "$B/base.apk" -I "$JAR" \
   --manifest "$ROOT/android/AndroidManifest.xml" -R "$B/res.zip" \
-  --min-sdk-version 29 --target-sdk-version 34 --version-code 14 --version-name 1.1.1
+  --min-sdk-version 29 --target-sdk-version 34 --version-code 15 --version-name 1.1.2
 javac -source 17 -target 17 -cp "$JAR" -d "$B/classes" \
   "$ROOT"/android/java/com/cast360/app/*.java
 "$BT/d8" --lib "$JAR" --min-api 29 --output "$B/dex" "$B"/classes/com/cast360/app/*.class
 cd "$B/dex" && zip -q "$B/base.apk" classes.dex
 "$BT/zipalign" -f 4 "$B/base.apk" "$B/aligned.apk"
 "$BT/apksigner" sign --ks "$TC/debug.keystore" --ks-pass pass:android \
-  --key-pass pass:android --out "$ROOT/android/Cast360-1.1.1.apk" "$B/aligned.apk"
-echo "APK: $ROOT/android/Cast360-1.1.1.apk"
+  --key-pass pass:android --out "$ROOT/android/Cast360-1.1.2.apk" "$B/aligned.apk"
+echo "APK: $ROOT/android/Cast360-1.1.2.apk"

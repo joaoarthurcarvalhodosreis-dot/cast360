@@ -72,13 +72,16 @@ public class CastService extends Service {
 
     private static volatile CastService instancia;
 
-    private static final int MAX_W = 960, MAX_H = 540;
-    private static final int QUALIDADE_JPEG = 70;
-    private static final long INTERVALO_MIN_US = 1000000L / 30; // ~30fps
+    // v1.1.2: 832x468 (era 960x540). No teste da v1.1.1 o Xbox
+    // gastava decode 35ms + escala 29ms por quadro e pulava 99 de
+    // 421; quadro menor decodifica bem mais rapido e a TV amplia.
+    private static final int MAX_W = 832, MAX_H = 468;
+    private static final int QUALIDADE_JPEG = 64; // v1.1.2: base, adapta pelo ACK
+    private static final long INTERVALO_MIN_US = 1000000L / 25; // v1.1.2: filme e 24/25fps
     private static final int PEDACO_JPEG = 65536; // v1.1.1: menos pacotes
     private static final int PACOTE_AUDIO = 4096; // ~21ms de PCM 48k estereo
     private static final int ADIANTO_VIDEO_MS = 40;
-    private static final int ADIANTO_AUDIO_MS = 250; // enche o buffer do Xbox
+    private static final int ADIANTO_AUDIO_MS = 140; // v1.1.2: era 250 (audio_ms=517)
 
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
@@ -232,6 +235,7 @@ public class CastService extends Service {
                 new ArrayBlockingQueue<>(96);
         final AtomicReference<byte[]> videoPendente = new AtomicReference<>();
         volatile long videoSeq = 0;
+        volatile int qualidade = QUALIDADE_JPEG; // v1.1.2: adapta pelo decode_ms do ACK
         volatile long audioSeq = 0;
         // relogio de reproducao: PTS -> hora de parede
         volatile long basePtsUs = Long.MIN_VALUE;
@@ -339,13 +343,16 @@ public class CastService extends Service {
                     out.write(ctrl);
                     continue;
                 }
-                byte[] aud = s.filaAudio.poll(5, TimeUnit.MILLISECONDS);
-                if (aud != null) {
-                    out.write(aud);
+                // v1.1.2: quadro pendente sai antes de esperar audio;
+                // antes o video so ia quando a fila de audio esvaziava
+                // por 5ms, o que atrasava/engasgava o filme.
+                byte[] jpg = s.videoPendente.getAndSet(null);
+                if (jpg == null) {
+                    byte[] aud = s.filaAudio.poll(2,
+                            TimeUnit.MILLISECONDS);
+                    if (aud != null) out.write(aud);
                     continue;
                 }
-                byte[] jpg = s.videoPendente.getAndSet(null);
-                if (jpg == null) continue;
                 long seq = ++s.videoSeq;
                 int total = jpg.length;
                 for (int off = 0; off < total && !s.cancelada; ) {
@@ -359,7 +366,12 @@ public class CastService extends Service {
                     out.write(pacote(6, payload));
                     off += n;
                     byte[] a;
-                    while ((a = s.filaAudio.poll()) != null) out.write(a);
+                    int intercalados = 0;
+                    while (intercalados < 4
+                            && (a = s.filaAudio.poll()) != null) {
+                        out.write(a);
+                        intercalados++;
+                    }
                     byte[] c;
                     while ((c = s.filaControle.poll()) != null) out.write(c);
                 }
@@ -390,6 +402,23 @@ public class CastService extends Service {
                 if (!readFully(in, payload)) break;
                 if (type == 5) {
                     String txt = new String(payload, "UTF-8").trim();
+                    // v1.1.2: qualidade segue o decode_ms do Xbox
+                    int di = txt.indexOf("decode_ms=");
+                    if (di >= 0) {
+                        try {
+                            int fim = di + 10;
+                            while (fim < txt.length()
+                                    && Character.isDigit(txt.charAt(fim)))
+                                fim++;
+                            int dec = Integer.parseInt(
+                                    txt.substring(di + 10, fim));
+                            if (dec > 30 && s.qualidade > 48)
+                                s.qualidade = Math.max(48, s.qualidade - 6);
+                            else if (dec > 0 && dec < 18
+                                    && s.qualidade < 70)
+                                s.qualidade = Math.min(70, s.qualidade + 4);
+                        } catch (Exception ignored) {}
+                    }
                     if (s.atual())
                         ackXbox = txt.length() > 200
                                 ? txt.substring(0, 200) : txt;
@@ -1151,7 +1180,7 @@ public class CastService extends Service {
                 jpg.reset();
                 YuvImage yuv = new YuvImage(nv21, ImageFormat.NV21,
                         dstW, dstH, null);
-                int q = QUALIDADE_JPEG;
+                int q = s.qualidade;
                 yuv.compressToJpeg(new Rect(0, 0, dstW, dstH), q, jpg);
                 if (s.videoPendente.getAndSet(jpg.toByteArray()) != null
                         && s.atual())

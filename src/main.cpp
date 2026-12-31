@@ -425,7 +425,7 @@ static long sess_frames = 0, last_sess_frames = 0;
 static int sessoes = 0, jpeg_ruins = 0;
 static long quadros_pulados = 0;       // velhos descartados sem decodificar
 static long audio_faltas = 0;          // buracos na sequencia do audio
-static int decode_ms = 0, escala_ms = 0;
+static int decode_ms = 0, escala_ms = 0, present_ms = 0;
 static char last_reason[128] = "";
 static int fps_show = 0, kbps_show = 0;
 // Cast360: estado do video vindo do app (tipos 3 e 9) + volume local
@@ -447,8 +447,8 @@ static int volume = 100;               // 0..100, so neste Xbox
 static const int PCM_CAP = 262144;             // potencia de 2
 static const int PCM_MASK = PCM_CAP - 1;
 static const int PCM_BYTES_POR_MS = 192;
-static const int AUDIO_PREBUFFER_MS = 140;
-static const int AUDIO_DRIVER_QUADROS = 12;    // ~64 ms no driver
+static const int AUDIO_PREBUFFER_MS = 110; // v1.1.2: menos atraso (faltas=0)
+static const int AUDIO_DRIVER_QUADROS = 10;    // v1.1.2: ~53 ms no driver
 static uint8_t pcm[PCM_CAP];
 static int pcm_r = 0, pcm_w = 0, pcm_len = 0;
 static bool audio_tocando = false;
@@ -574,6 +574,100 @@ asm(".section .text.dec_thread_entry,\"ax\",@progbits\n"
     "\taddi 1,1,0xe0\n"
     "\tblr\n"
     ".size dec_thread_entry,.-dec_thread_entry\n");
+
+// ---------- escala em dois nucleos (v1.1.2) ----------
+// No teste do Arthur (v1.1.1, filme): decode 35 ms + escala 29 ms.
+// O decode ja roda em thread; a escala (escrever 1280x720 no FB
+// tiled) era o gargalo do loop principal. Agora metade das linhas
+// vai p/ uma thread no processador 4 e metade fica no loop: as
+// faixas sao disjuntas, img e mapas sao so leitura. Sem a thread,
+// escala inteira no loop como antes.
+static int sx_map[1920], col_map[2][1920];
+static uint32_t packed_row[2][2048];
+struct EscJob {
+    const unsigned char *img;
+    uint32_t *pixels;
+    int img_w, img_h, dw, dh, ox, oy, vx0, vy0, vw, vh;
+    int pitch, window_x, window_y;
+    bool amplia;
+};
+static EscJob esc_job;
+static volatile int esc_state = 0, esc_thread_ok = 0;  // 0 livre 1 job 2 pronto
+static void escala_faixa(int metade) {  // metade -1 = tudo
+    const EscJob &J = esc_job;
+    int y0 = 0, y1 = J.vh;
+    if (metade == 0) y1 = J.vh / 2;
+    if (metade == 1) y0 = J.vh / 2;
+    uint32_t *packed = packed_row[metade == 1 ? 1 : 0];
+    int sy_ant = -1;
+    for (int y = y0; y < y1; y++) {
+        int sy = (J.vy0 + y) * J.img_h / J.dh;
+        int ay = J.window_y + J.oy + J.vy0 + y;
+        uint32_t *pix = J.pixels + tiled_a(ay, J.pitch);
+        const int *col = col_map[(ay & 8) ? 1 : 0];
+        if (J.amplia) {
+            if (sy != sy_ant) {
+                sy_ant = sy;
+                const unsigned char *row = J.img + sy * J.img_w * 3;
+                for (int i = 0; i < J.img_w; i++)
+                    packed[i] = xex_video_rgb(row[i * 3], row[i * 3 + 1],
+                                              row[i * 3 + 2]);
+            }
+            int x = 0;
+            while (x < J.vw) {
+                int sx = sx_map[x];
+                uint32_t cor = packed[sx];
+                int x2 = x + 1;
+                while (x2 < J.vw && sx_map[x2] == sx) x2++;
+                for (int k = x; k < x2; k++) pix[col[k]] = cor;
+                x = x2;
+            }
+        } else {
+            const unsigned char *row = J.img + sy * J.img_w * 3;
+            for (int x = 0; x < J.vw; x++) {
+                const unsigned char *pp = row + sx_map[x] * 3;
+                pix[col[x]] = xex_video_rgb(pp[0], pp[1], pp[2]);
+            }
+        }
+    }
+}
+extern "C" void esc_thread_main(void *) {
+    esc_thread_ok = 1;
+    for (;;) {
+        if (esc_state != 1) { xex_sleep_ms(1); continue; }
+        dec_barrier();
+        escala_faixa(1);
+        dec_barrier();
+        esc_state = 2;
+    }
+}
+extern "C" void esc_thread_entry(void *);
+asm(".section .text.esc_thread_entry,\"ax\",@progbits\n"
+    ".globl esc_thread_entry\n"
+    ".type esc_thread_entry,@function\n"
+    ".balign 4\n"
+    "esc_thread_entry:\n"
+    "\tstwu 1,-0xe0(1)\n"
+    "\tmflr 0\n"
+    "\tstw 0,0x8(1)\n"
+    "\tstd 14,0x50(1)\n\tstd 15,0x58(1)\n\tstd 16,0x60(1)\n"
+    "\tstd 17,0x68(1)\n\tstd 18,0x70(1)\n\tstd 19,0x78(1)\n"
+    "\tstd 20,0x80(1)\n\tstd 21,0x88(1)\n\tstd 22,0x90(1)\n"
+    "\tstd 23,0x98(1)\n\tstd 24,0xa0(1)\n\tstd 25,0xa8(1)\n"
+    "\tstd 26,0xb0(1)\n\tstd 27,0xb8(1)\n\tstd 28,0xc0(1)\n"
+    "\tstd 29,0xc8(1)\n\tstd 30,0xd0(1)\n\tstd 31,0xd8(1)\n"
+    "\tbl esc_thread_main\n"
+    "\tld 14,0x50(1)\n\tld 15,0x58(1)\n\tld 16,0x60(1)\n"
+    "\tld 17,0x68(1)\n\tld 18,0x70(1)\n\tld 19,0x78(1)\n"
+    "\tld 20,0x80(1)\n\tld 21,0x88(1)\n\tld 22,0x90(1)\n"
+    "\tld 23,0x98(1)\n\tld 24,0xa0(1)\n\tld 25,0xa8(1)\n"
+    "\tld 26,0xb0(1)\n\tld 27,0xb8(1)\n\tld 28,0xc0(1)\n"
+    "\tld 29,0xc8(1)\n\tld 30,0xd0(1)\n\tld 31,0xd8(1)\n"
+    "\tlwz 0,0x8(1)\n"
+    "\tmtlr 0\n"
+    "\taddi 1,1,0xe0\n"
+    "\tblr\n"
+    ".size esc_thread_entry,.-esc_thread_entry\n");
 static int frame_len = 0, frame_total = 0;
 static uint32_t frame_seq = 0;
 static bool frame_receiving = false, frame_pending = false;
@@ -867,6 +961,10 @@ int main(int, char **) {
         ExCreateThread(&th, 256 * 1024, &tid, NULL,
                        (PKSTART_ROUTINE)dec_thread_entry, NULL,
                        EX_CREATE_FLAG_PROCESSOR2);
+        HANDLE th2 = NULL; ULONG tid2 = 0;  // v1.1.2: escala
+        ExCreateThread(&th2, 256 * 1024, &tid2, NULL,
+                       (PKSTART_ROUTINE)esc_thread_entry, NULL,
+                       EX_CREATE_FLAG_PROCESSOR4);
     }
 
     XNetStartupParams params;
@@ -898,8 +996,6 @@ int main(int, char **) {
     bool mirror_dirty = false;
     int bars_cleared = 0;
     int geo_key[6] = {0, 0, 0, 0, 0, 0};
-    static int sx_map[1920], col_map[2][1920];
-    static uint32_t packed_row[2048];
     int map_key[4] = {0, 0, 0, 0};
 
     for (;;) {
@@ -1216,9 +1312,9 @@ int main(int, char **) {
             char ack[160];
             int audio_ms = pcm_ms() + (int)xex_audio_queued() * 5;
             int al = sprintf(ack,
-                "OK quadros=%ld pulados=%ld audio_ms=%d faltas=%ld decode_ms=%d escala_ms=%d",
+                "OK quadros=%ld pulados=%ld audio_ms=%d faltas=%ld decode_ms=%d escala_ms=%d present_ms=%d",
                 sess_frames, sess_pulados, audio_ms, sess_faltas, decode_ms,
-                escala_ms);
+                escala_ms, present_ms);
             (void)al;
             enviar_texto(5, ack);
         }
@@ -1299,39 +1395,25 @@ int main(int, char **) {
             // linha fonte 1x e preenche spans de pixel repetido; reduzindo
             // ou 1:1, direto por pixel sai mais barato.
             uint64_t t_esc = now_ms();
-            // so ganha com ampliacao >= ~1,25x (bench: 888->1280 sim,
-            // 1200->1280 nao); abaixo disso o direto e mais barato
             bool amplia = vw >= img_w * 5 / 4 && img_w <= 2048;
-            int sy_ant = -1;
-            for (int y = 0; y < vh; y++) {
-                int sy = (vy0 + y) * img_h / dh;
-                int ay = F.window_y + oy + vy0 + y;
-                uint32_t *pix = F.pixels + tiled_a(ay, F.pitch);
-                const int *col = col_map[(ay & 8) ? 1 : 0];
-                if (amplia) {
-                    if (sy != sy_ant) {
-                        sy_ant = sy;
-                        const unsigned char *row = img + sy * img_w * 3;
-                        for (int i = 0; i < img_w; i++)
-                            packed_row[i] = xex_video_rgb(
-                                row[i * 3], row[i * 3 + 1], row[i * 3 + 2]);
-                    }
-                    int x = 0;
-                    while (x < vw) {
-                        int sx = sx_map[x];
-                        uint32_t cor = packed_row[sx];
-                        int x2 = x + 1;
-                        while (x2 < vw && sx_map[x2] == sx) x2++;
-                        for (int k = x; k < x2; k++) pix[col[k]] = cor;
-                        x = x2;
-                    }
-                } else {
-                    const unsigned char *row = img + sy * img_w * 3;
-                    for (int x = 0; x < vw; x++) {
-                        const unsigned char *pp = row + sx_map[x] * 3;
-                        pix[col[x]] = xex_video_rgb(pp[0], pp[1], pp[2]);
-                    }
-                }
+            esc_job.img = img; esc_job.pixels = F.pixels;
+            esc_job.img_w = img_w; esc_job.img_h = img_h;
+            esc_job.dw = dw; esc_job.dh = dh;
+            esc_job.ox = ox; esc_job.oy = oy;
+            esc_job.vx0 = vx0; esc_job.vy0 = vy0;
+            esc_job.vw = vw; esc_job.vh = vh;
+            esc_job.pitch = F.pitch;
+            esc_job.window_x = F.window_x; esc_job.window_y = F.window_y;
+            esc_job.amplia = amplia;
+            if (esc_thread_ok && vh >= 120) {
+                dec_barrier();
+                esc_state = 1;
+                escala_faixa(0);
+                while (esc_state != 2) { /* espera a outra metade */ }
+                dec_barrier();
+                esc_state = 0;
+            } else {
+                escala_faixa(-1);
             }
             escala_ms = (int)(now_ms() - t_esc);
             // HUD/barra embaixo, desenhada por ultimo e sempre:
@@ -1344,7 +1426,8 @@ int main(int, char **) {
                         escala_ms, sess_pulados);
                 rect_fast(0, H - 26, W, 26, xex_video_rgb(0, 0, 0));
                 text(12, H - 20, hud, xex_video_rgb(120, 255, 170), 2);
-                xex_video_present();
+                { uint64_t tp = now_ms(); xex_video_present();
+                  present_ms = (int)(now_ms() - tp); }
                 img_new = false;
                 mirror_dirty = false;
                 drew = true;
@@ -1370,7 +1453,8 @@ int main(int, char **) {
                     tpos, tdur, tocando ? "TOCANDO" : "PAUSADO", volume,
                     tocando ? "PAUSAR" : "CONTINUAR");
             text(12, H - 28, hud, xex_video_rgb(120, 255, 170), 2);
-            xex_video_present();
+            { uint64_t tp = now_ms(); xex_video_present();
+              present_ms = (int)(now_ms() - tp); }
             img_new = false;
             mirror_dirty = false;
             drew = true;
