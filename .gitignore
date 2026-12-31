@@ -1,0 +1,4 @@
+build/
+android/build/
+*.apk
+*.idsig

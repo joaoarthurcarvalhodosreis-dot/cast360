@@ -1,0 +1,4 @@
+# Cast360 -- receptor unificado espelhar+video (v1.0)
+title_id = 0x43415331   # "CAS1"
+load_address = 0x82000000
+module_flags = ["TITLE"]
